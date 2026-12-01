@@ -70,9 +70,9 @@ In your MCP settings:
 | Tool / Resource | Description | Key Parameters |
 | :--- | :--- | :--- |
 | `nexus_memory_bootstrap` | Load a compact (`<700` tokens) digest of high-importance `GLOBAL` & `PROJECT` memories at session start | `scopeId`, `minImportance`, `maxTokens` |
-| `nexus_memory_set` | Save/update a scoped memory with secret sanitization and an explicit write receipt (`created`/`updated`/`unchanged`, `redacted`) | `key`, `content`, `scope`, `type`, `importance`, `confidence`, `tags` |
+| `nexus_memory_set` | Save/update a scoped memory with secret sanitization and an explicit write receipt (`created`/`updated`/`unchanged`, `redacted`) | `key`, `content`, `scope` (`GLOBAL`/`PROJECT`/`SESSION`/`TASK`), `type` (`FACT`/`DECISION`/`PREFERENCE`/`CONSTRAINT`/`ARCHITECTURE`), `importance` (1–10), `confidence`, `tags` |
 | `nexus_memory_get` | Exact lookup of a single active memory by `id` or `key` + `scope` | `id`, `key`, `scope`, `scopeId` |
-| `nexus_memory_search` / `nexus_memory_recall` | Search and rank memories with multi-attribute scoring and reasoning | `query`, `scope`, `tags`, `minImportance`, `limit` |
+| `nexus_memory_search` / `nexus_memory_recall` | Keyword search (latin words + CJK bigrams); only matching memories are returned, ranked by query coverage, then importance and recency | `query`, `scope`, `tags`, `minImportance`, `limit` |
 | `nexus_memory_list` | List active memories with optional scope filtering | `scope`, `scopeId`, `limit` |
 | `nexus_session_handoff` | Package current session into a compact bundle (`<800` tokens) with an 8-char handle | `title`, `summary`, `keyDecisions`, `activeFiles`, `pendingTasks` |
 | `nexus_session_resume` | Resume session context using an 8-char handle (or auto-read `.nexus/session_handle.txt`) | `handle`, `releaseAfterRead` |
@@ -88,7 +88,7 @@ Includes a comprehensive test suite covering secret redaction, write receipts, s
 ```powershell
 pnpm test
 ```
-* **Status**: `12 tests passed (100% pass rate)`
+* **Status**: `15 tests passed (100% pass rate)`
 
 ---
 

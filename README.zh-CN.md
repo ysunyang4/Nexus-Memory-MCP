@@ -70,7 +70,7 @@ pnpm install && pnpm run build
 | 工具 / 资源名称 | 功能描述 | 核心参数 |
 | :--- | :--- | :--- |
 | `nexus_memory_bootstrap` | 新会话开局拉取高重要性 `GLOBAL` + `PROJECT` 记忆精简摘要（`<700` tokens） | `scopeId`, `minImportance`, `maxTokens` |
-| `nexus_memory_set` | 写入/更新结构化记忆，自动脱敏并返回明确回执（`created`/`updated`/`unchanged`, `redacted`） | `key`, `content`, `scope`, `type`, `importance`, `confidence`, `tags` |
+| `nexus_memory_set` | 写入/更新结构化记忆，自动脱敏并返回明确回执（`created`/`updated`/`unchanged`, `redacted`） | `key`, `content`, `scope`（`GLOBAL`/`PROJECT`/`SESSION`/`TASK`）, `type`（`FACT`/`DECISION`/`PREFERENCE`/`CONSTRAINT`/`ARCHITECTURE`）, `importance`（1–10）, `confidence`, `tags` |
 | `nexus_memory_get` | 按精确 `id` 或 `key + scope` 精准读取单条记忆 | `id`, `key`, `scope`, `scopeId` |
 | `nexus_memory_search` / `nexus_memory_recall` | 智能检索并加权打分召回记忆，附带透明决策原因 | `query`, `scope`, `tags`, `minImportance`, `limit` |
 | `nexus_memory_list` | 浏览查看指定作用域下的活跃记忆列表 | `scope`, `scopeId`, `limit` |
@@ -131,7 +131,7 @@ AI 会自动调用：
 ```powershell
 pnpm test
 ```
-* **测试结果**：`12 tests passed (100% pass)`
+* **测试结果**：`15 tests passed (100% pass)`
 
 ---
 

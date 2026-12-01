@@ -247,30 +247,41 @@ export class MemoryService {
     const entries = rows.map((r) => this.mapRow(r));
 
     // Keyword & Tag Matching Scoring
-    const query = params.query?.trim().toLowerCase();
+    // A query is split into terms (ASCII words + CJK bigrams). When a query is given, only
+    // memories that match at least one term are returned, ranked by how much of the query
+    // they cover first and by importance second.
+    const queryTerms = tokenizeQuery(params.query);
     const tagFilters = params.tags?.map((t) => t.trim().toLowerCase()) || [];
 
-    const scored = entries.map((entry) => {
-      let score = entry.importance * 5 * entry.confidence;
+    const scored = entries
+      .map((entry) => {
+        let score = entry.importance * 2 * entry.confidence;
+        let matched = 0;
 
-      if (query) {
-        const keyMatch = entry.key.toLowerCase().includes(query);
-        const contentMatch = entry.content.toLowerCase().includes(query);
-        if (keyMatch) score += 15;
-        if (contentMatch) score += 8;
-      }
+        if (queryTerms.length > 0) {
+          const keyLower = entry.key.toLowerCase();
+          const haystack = `${keyLower}\n${entry.content.toLowerCase()}\n${entry.tags.join(" ")}`;
+          for (const term of queryTerms) {
+            if (haystack.includes(term)) {
+              matched += 1;
+              if (keyLower.includes(term)) score += 5;
+            }
+          }
+          score += (matched / queryTerms.length) * 100;
+        }
 
-      if (tagFilters.length > 0) {
-        const matchedTags = tagFilters.filter((t) => entry.tags.includes(t));
-        score += matchedTags.length * 10;
-      }
+        if (tagFilters.length > 0) {
+          const matchedTags = tagFilters.filter((t) => entry.tags.includes(t));
+          score += matchedTags.length * 10;
+        }
 
-      // Small recency bonus (last 24 hours gets up to +3)
-      const ageHours = (Date.now() - entry.updatedAt) / (1000 * 3600);
-      if (ageHours < 24) score += Math.max(0, 3 - ageHours / 8);
+        // Small recency bonus (last 24 hours gets up to +3)
+        const ageHours = (Date.now() - entry.updatedAt) / (1000 * 3600);
+        if (ageHours < 24) score += Math.max(0, 3 - ageHours / 8);
 
-      return { entry, score };
-    });
+        return { entry, score, matched };
+      })
+      .filter((s) => queryTerms.length === 0 || s.matched > 0);
 
     scored.sort((a, b) => b.score - a.score);
     const selected = scored.slice(0, limit).map((s) => s.entry);
@@ -471,4 +482,30 @@ export class MemoryService {
       updatedAt: row.updated_at,
     };
   }
+}
+
+const STOPWORDS = new Set([
+  "the", "an", "is", "are", "was", "be", "of", "to", "in", "on", "at", "for", "and", "or",
+  "what", "which", "how", "do", "does", "did", "my", "me", "it", "its", "this", "that", "with", "about",
+]);
+
+const CJK_RUN = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]+/g;
+
+/**
+ * Split a search query into lowercase terms: ASCII/latin words, plus bigrams for CJK text
+ * (single CJK characters are kept when the run is one character long).
+ */
+export function tokenizeQuery(query?: string): string[] {
+  const q = (query || "").trim().toLowerCase();
+  if (!q) return [];
+  const terms = new Set<string>();
+  for (const w of q.replace(CJK_RUN, " ").split(/[^\p{L}\p{N}_.\-:/]+/u)) {
+    const t = w.replace(/^[.\-:/]+|[.\-:/]+$/g, "");
+    if ((t.length >= 2 || /^\d$/.test(t)) && !STOPWORDS.has(t)) terms.add(t);
+  }
+  for (const run of q.match(CJK_RUN) || []) {
+    if (run.length === 1) terms.add(run);
+    for (let i = 0; i + 1 < run.length; i++) terms.add(run.slice(i, i + 2));
+  }
+  return [...terms];
 }

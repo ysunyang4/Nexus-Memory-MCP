@@ -283,4 +283,44 @@ describe("Nexus Memory MCP Core Engine", () => {
       expect(summary.digest).not.toContain("minor_note");
     });
   });
+
+  describe("Search relevance, handoff budget and release", () => {
+    it("only returns memories that match the query, best match first", () => {
+      memoryService.setMemory({ key: "pref.lang", content: "User prefers TypeScript and pnpm.", type: "PREFERENCE", scope: "GLOBAL", importance: 9 });
+      memoryService.setMemory({ key: "arch.bridge", content: "Bridge listens on 127.0.0.1:8787.", type: "ARCHITECTURE", scope: "PROJECT", importance: 5 });
+      memoryService.setMemory({ key: "arch.db", content: "桥接服务使用 SQLite WAL 数据库。", type: "ARCHITECTURE", scope: "PROJECT", importance: 4 });
+
+      const port = memoryService.recallMemories({ query: "which port 8787" });
+      expect(port.memories.map((m) => m.key)).toEqual(["arch.bridge"]);
+
+      const none = memoryService.recallMemories({ query: "xyzzy" });
+      expect(none.memories).toHaveLength(0);
+
+      const zh = memoryService.recallMemories({ query: "数据库" });
+      expect(zh.memories.map((m) => m.key)).toEqual(["arch.db"]);
+
+      const all = memoryService.recallMemories({});
+      expect(all.memories[0].key).toBe("pref.lang");
+    });
+
+    it("keeps oversized handoffs within the 800-token budget", () => {
+      const pkg = handoffService.createHandoff({
+        title: "Big",
+        summary: "word ".repeat(4000),
+        keyDecisions: Array(50).fill("a fairly long decision description that goes on and on"),
+        activeFiles: Array(40).fill("src/some/deep/path/file.ts"),
+        pendingTasks: Array(40).fill("pending task text"),
+        rawContext: "context ".repeat(2000),
+      });
+      expect(pkg.tokenEstimate).toBeLessThanOrEqual(800);
+      const resumed = handoffService.resumeHandoff(pkg.handle, false);
+      expect(resumed.summary.length).toBeGreaterThan(0);
+    });
+
+    it("rejects a handle after it has been released", () => {
+      const pkg = handoffService.createHandoff({ title: "t", summary: "s" });
+      handoffService.resumeHandoff(pkg.handle, true);
+      expect(() => handoffService.resumeHandoff(pkg.handle, true)).toThrow(/already resumed/);
+    });
+  });
 });

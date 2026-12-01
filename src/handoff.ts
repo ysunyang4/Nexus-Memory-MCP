@@ -29,6 +29,90 @@ export interface HandoffPackage {
   diskHandlePath?: string;
 }
 
+export const HANDOFF_TOKEN_BUDGET = 800;
+
+/** Rough token estimate: ~1 token per CJK character, ~4 characters per token otherwise. */
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  const cjk = (text.match(/[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
+  return Math.ceil(cjk + (text.length - cjk) / 4);
+}
+
+function truncateToTokens(text: string, maxTokens: number): string {
+  if (estimateTokens(text) <= maxTokens) return text;
+  const marker = " …[compacted]";
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (estimateTokens(text.slice(0, mid)) + 4 <= maxTokens) lo = mid;
+    else hi = mid - 1;
+  }
+  return text.slice(0, lo).trimEnd() + marker;
+}
+
+interface HandoffParts {
+  title: string;
+  summary: string;
+  keyDecisions: string[];
+  activeFiles: string[];
+  pendingTasks: string[];
+  rawContext: string | null;
+}
+
+function partsTokens(p: HandoffParts): number {
+  return (
+    estimateTokens(p.title) +
+    estimateTokens(p.summary) +
+    p.keyDecisions.reduce((n, x) => n + estimateTokens(x) + 1, 0) +
+    p.activeFiles.reduce((n, x) => n + estimateTokens(x) + 1, 0) +
+    p.pendingTasks.reduce((n, x) => n + estimateTokens(x) + 1, 0) +
+    estimateTokens(p.rawContext || "")
+  );
+}
+
+/**
+ * Deterministically shrink a handoff so the whole package stays within the token budget.
+ * Order of sacrifice: raw context, list lengths, long list items, then the summary.
+ */
+export function compactHandoff(input: HandoffParts, budget = HANDOFF_TOKEN_BUDGET): HandoffParts {
+  const p: HandoffParts = {
+    title: truncateToTokens(input.title, 40),
+    summary: input.summary,
+    keyDecisions: input.keyDecisions.slice(0, 8).map((x) => truncateToTokens(x, 60)),
+    activeFiles: input.activeFiles.slice(0, 12).map((x) => truncateToTokens(x, 30)),
+    pendingTasks: input.pendingTasks.slice(0, 10).map((x) => truncateToTokens(x, 60)),
+    rawContext: input.rawContext,
+  };
+  if (partsTokens(p) <= budget) return p;
+
+  if (p.rawContext) {
+    const room = budget - partsTokens({ ...p, rawContext: null });
+    p.rawContext = room > 50 ? truncateToTokens(p.rawContext, room) : null;
+    if (partsTokens(p) <= budget) return p;
+  }
+
+  // Reserve at least a third of the budget for the summary, shrink lists to fit the rest.
+  const listBudget = Math.floor(budget * 0.5);
+  const shrinkList = (list: string[], each: number) => list.map((x) => truncateToTokens(x, each));
+  for (const each of [40, 25, 15]) {
+    const listTokens = partsTokens({ ...p, title: "", summary: "", rawContext: null });
+    if (listTokens <= listBudget) break;
+    p.keyDecisions = shrinkList(p.keyDecisions, each);
+    p.pendingTasks = shrinkList(p.pendingTasks, each);
+  }
+  while (partsTokens({ ...p, title: "", summary: "", rawContext: null }) > listBudget) {
+    if (p.keyDecisions.length > 3) p.keyDecisions.pop();
+    else if (p.pendingTasks.length > 3) p.pendingTasks.pop();
+    else if (p.activeFiles.length > 4) p.activeFiles.pop();
+    else break;
+  }
+
+  const summaryRoom = budget - partsTokens({ ...p, summary: "" });
+  p.summary = truncateToTokens(p.summary, Math.max(20, summaryRoom));
+  return p;
+}
+
 export class HandoffService {
   constructor(private readonly store: MemoryStore) {}
 
@@ -62,15 +146,9 @@ export class HandoffService {
     const now = Date.now();
     const expiresAt = now + ttlHours * 3600 * 1000;
 
-    // Estimate token count (~3.5 chars / token)
-    const combinedLength =
-      title.length +
-      rawSummary.length +
-      keyDecisions.join(" ").length +
-      activeFiles.join(" ").length +
-      pendingTasks.join(" ").length +
-      (rawContext?.length || 0);
-    const tokenEstimate = Math.ceil(combinedLength / 3.5);
+    // Enforce the token budget on the stored package
+    const compact = compactHandoff({ title, summary: rawSummary, keyDecisions, activeFiles, pendingTasks, rawContext });
+    const tokenEstimate = partsTokens(compact);
 
     this.store.db
       .prepare(`
@@ -79,18 +157,18 @@ export class HandoffService {
       `)
       .run(
         handle,
-        title,
-        rawSummary,
-        JSON.stringify(keyDecisions),
-        JSON.stringify(activeFiles),
-        JSON.stringify(pendingTasks),
-        rawContext,
+        compact.title,
+        compact.summary,
+        JSON.stringify(compact.keyDecisions),
+        JSON.stringify(compact.activeFiles),
+        JSON.stringify(compact.pendingTasks),
+        compact.rawContext,
         tokenEstimate,
         now,
         expiresAt
       );
 
-    const wakePrompt = `Nexus会话交接句柄: ${handle}（${title}）。请调用 nexus_session_resume 加载上下文并接续工作。`;
+    const wakePrompt = `Nexus会话交接句柄: ${handle}（${compact.title}）。请调用 nexus_session_resume 加载上下文并接续工作。`;
 
     // Attempt to persist handle to local project .nexus/session_handle.txt
     let diskHandlePath: string | undefined;
@@ -107,12 +185,12 @@ export class HandoffService {
 
     return {
       handle,
-      title,
-      summary: rawSummary,
-      keyDecisions,
-      activeFiles,
-      pendingTasks,
-      rawContext,
+      title: compact.title,
+      summary: compact.summary,
+      keyDecisions: compact.keyDecisions,
+      activeFiles: compact.activeFiles,
+      pendingTasks: compact.pendingTasks,
+      rawContext: compact.rawContext,
       tokenEstimate,
       createdAt: now,
       expiresAt,
@@ -161,6 +239,12 @@ export class HandoffService {
       throw new Error(`Session handoff handle '${targetHandle}' not found.`);
     }
 
+    if (row.status === "ARCHIVED") {
+      throw new Error(
+        `Session handoff handle '${targetHandle}' was already resumed and released. Create a new handoff, or resume with releaseAfterRead=false to keep a handle reusable.`
+      );
+    }
+
     if (row.expires_at < Date.now()) {
       throw new Error(`Session handoff handle '${targetHandle}' has expired at ${new Date(row.expires_at).toISOString()}.`);
     }
@@ -174,14 +258,15 @@ export class HandoffService {
       `)
       .run(Date.now(), releaseAfterRead ? "ARCHIVED" : row.status, targetHandle);
 
-    // Apply < 800 token budget cap on summary and lists
-    const cappedSummary = row.summary.length > 1500
-      ? row.summary.slice(0, 1500) + "\n...[Summary compacted to stay within 800-token budget]"
-      : row.summary;
-
-    const keyDecisions: string[] = JSON.parse(row.key_decisions || "[]").slice(0, 8);
-    const activeFiles: string[] = JSON.parse(row.active_files || "[]").slice(0, 12);
-    const pendingTasks: string[] = JSON.parse(row.pending_tasks || "[]").slice(0, 10);
+    // Older rows may predate budget enforcement; compact again on the way out.
+    const compact = compactHandoff({
+      title: row.title,
+      summary: row.summary,
+      keyDecisions: JSON.parse(row.key_decisions || "[]"),
+      activeFiles: JSON.parse(row.active_files || "[]"),
+      pendingTasks: JSON.parse(row.pending_tasks || "[]"),
+      rawContext: row.raw_context,
+    });
 
     // Handle file archiving
     if (releaseAfterRead) {
@@ -205,12 +290,12 @@ export class HandoffService {
     return {
       success: true,
       handle: row.handle,
-      title: row.title,
-      summary: cappedSummary,
-      keyDecisions,
-      activeFiles,
-      pendingTasks,
-      rawContext: row.raw_context,
+      title: compact.title,
+      summary: compact.summary,
+      keyDecisions: compact.keyDecisions,
+      activeFiles: compact.activeFiles,
+      pendingTasks: compact.pendingTasks,
+      rawContext: compact.rawContext,
       tokenBudgetCap: "< 800 tokens",
       released: releaseAfterRead,
       message: releaseAfterRead
