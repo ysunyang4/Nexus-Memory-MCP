@@ -1,0 +1,61 @@
+name: Release
+
+# Push a tag like v1.0.2 (or run manually with an existing tag) to build the
+# package and attach nexus-memory-mcp-<version>.zip and the npm tarball to the
+# GitHub Release for that tag.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to package, e.g. v1.0.1"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build
+        run: |
+          set -euo pipefail
+          V=$(jq -r .version package.json)
+          [ "v$V" = "$RELEASE_TAG" ] || { echo "Tag $RELEASE_TAG does not match package.json $V"; exit 1; }
+          pnpm install --frozen-lockfile
+          pnpm build
+          echo "V=$V" >> "$GITHUB_ENV"
+      - name: Package
+        run: |
+          set -euo pipefail
+          npm pack
+          TGZ="nexus-memory-mcp-$V.tgz"
+          mkdir -p "nexus-memory-mcp-$V"
+          tar -xzf "$TGZ" -C "nexus-memory-mcp-$V" --strip-components=1
+          cp pnpm-lock.yaml LICENSE "nexus-memory-mcp-$V/" 2>/dev/null || true
+          zip -r -X "nexus-memory-mcp-$V.zip" "nexus-memory-mcp-$V"
+          sha256sum "nexus-memory-mcp-$V.zip" "$TGZ" > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          files: |
+            nexus-memory-mcp-${{ env.V }}.zip
+            nexus-memory-mcp-${{ env.V }}.tgz
+            SHA256SUMS.txt
+          fail_on_unmatched_files: true
