@@ -30,7 +30,7 @@ export function redactSensitiveTokensWithStats(input: string): RedactionResult {
   replaceCounted(/sk-[a-zA-Z0-9_\-]{20,}/g, "[REDACTED_API_KEY]");
 
   // 3. GitHub Personal Access Tokens
-  replaceCounted(/ghp_[a-zA-Z0-9]{36,}/g, "[REDACTED_GH_TOKEN]");
+  replaceCounted(/\b(?:ghp|gho|ghu|ghs|ghr)_[a-zA-Z0-9]{36,}/g, "[REDACTED_GH_TOKEN]");
   replaceCounted(/github_pat_[a-zA-Z0-9_]{50,}/g, "[REDACTED_GH_PAT]");
 
   // 4. Generic Bearer Tokens

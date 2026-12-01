@@ -38,6 +38,29 @@ describe("Nexus Memory MCP Core Engine", () => {
       expect(cleaned).not.toContain("myPassword");
       expect(cleaned).toContain("[REDACTED_PASSWORD]");
     });
+
+    it("covers each pattern family listed in the README", () => {
+      const samples: Record<string, string> = {
+        githubClassic: "ghp_" + "a".repeat(36),
+        githubOAuth: "gho_" + "b".repeat(36),
+        githubFineGrained: "github_pat_" + "c".repeat(60),
+        awsKey: "AKIA" + "ABCDEFGHIJKLMNOP",
+        jwt: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.abcdefghijklmnop",
+        pem: "-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n-----END RSA PRIVATE KEY-----",
+        lbr: "lbr_" + "d".repeat(20),
+        dbUri: "mysql://root:hunter2pass@db.local/app",
+      };
+      for (const [name, secret] of Object.entries(samples)) {
+        const out = redactSensitiveTokens(`value ${secret} end`);
+        const leaked = name === "dbUri" ? out.includes("hunter2pass") : out.includes(secret);
+        expect(leaked, name).toBe(false);
+      }
+    });
+
+    it("leaves ordinary text alone", () => {
+      const text = "Use pnpm 10 and run tests with vitest; the token budget is 800.";
+      expect(redactSensitiveTokens(text)).toBe(text);
+    });
   });
 
   describe("MemoryService", () => {
@@ -281,6 +304,20 @@ describe("Nexus Memory MCP Core Engine", () => {
       expect(summary.digest).toContain("blender_path");
       expect(summary.digest).toContain("repo_db");
       expect(summary.digest).not.toContain("minor_note");
+    });
+
+    it("keeps a CJK-heavy bootstrap digest within maxTokens", () => {
+      for (let i = 0; i < 30; i++) {
+        memoryService.setMemory({
+          key: `zh_rule_${i}`,
+          content: "这是一个很长的中文项目规则，用来测试启动摘要在中文内容下是否仍然遵守令牌上限。".repeat(3),
+          scope: "GLOBAL",
+          importance: 9,
+        });
+      }
+      const summary = memoryService.getBootstrapSummary({ minImportance: 7, maxTokens: 300 });
+      expect(summary.tokenEstimate).toBeLessThanOrEqual(300);
+      expect(summary.digest).toContain("truncated");
     });
   });
 

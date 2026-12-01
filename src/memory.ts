@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { MemoryStore, type MemoryRecord } from "./store.js";
 import { redactSensitiveTokensWithStats } from "./sanitizer.js";
+import { estimateTokens } from "./handoff.js";
 
 export type MemoryScope = "GLOBAL" | "PROJECT" | "SESSION" | "TASK";
 export type MemoryType = "FACT" | "DECISION" | "PREFERENCE" | "CONSTRAINT" | "ARCHITECTURE";
@@ -412,7 +413,7 @@ export class MemoryService {
   } {
     const scopeId = params?.scopeId || process.cwd();
     const minImportance = Math.max(1, Math.min(10, params?.minImportance ?? 7));
-    const maxChars = Math.max(400, (params?.maxTokens ?? 700) * 4);
+    const maxTokens = Math.max(100, params?.maxTokens ?? 700);
 
     const globalRows = this.store.db
       .prepare(
@@ -437,8 +438,9 @@ export class MemoryService {
       for (const r of rows) {
         const compact = r.content.replace(/\s+/g, " ").trim().slice(0, 180);
         const line = `- [${r.type}|${r.importance}] ${r.key}: ${compact}`;
-        if (lines.join("\n").length + line.length + 2 > maxChars) {
-          lines.push("- ... (truncated to stay within token budget; use nexus_memory_recall for details)");
+        const notice = "- ... (truncated to stay within token budget; use nexus_memory_recall for details)";
+        if (estimateTokens([...lines, line, notice].join("\n")) > maxTokens) {
+          if (estimateTokens([...lines, notice].join("\n")) <= maxTokens) lines.push(notice);
           break;
         }
         lines.push(line);
@@ -459,7 +461,7 @@ export class MemoryService {
       globalCount: globalRows.length,
       projectCount: projectRows.length,
       totalActiveCount: totalRow.count,
-      tokenEstimate: Math.ceil(digest.length / 4),
+      tokenEstimate: estimateTokens(digest),
       digest,
     };
   }

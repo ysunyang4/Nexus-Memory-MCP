@@ -15,7 +15,7 @@ const handoffService = new HandoffService(store);
 const server = new McpServer(
   {
     name: "nexus-memory-mcp",
-    version: "1.0.1",
+    version: "1.0.2",
   },
   {
     instructions:
