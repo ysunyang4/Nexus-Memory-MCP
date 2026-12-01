@@ -3,7 +3,7 @@
 # Nexus Memory MCP
 
 > 🧠 **本地隐私持久记忆与跨模型/跨会话无感交接 MCP 服务器（[Nexus](https://github.com/ysunyang4/Nexus) 生态独立组件）**  
-> *Local-First, High-Performance, Scoped Intelligence & Cross-Model Handoff*
+> *Local-first, scoped memory & cross-model handoff*
 
 [![MCP Compatible](https://img.shields.io/badge/MCP-Compatible-blue.svg)](https://modelcontextprotocol.io)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-green.svg)](LICENSE)
@@ -14,13 +14,13 @@
 ## 🌟 为什么选择 Nexus Memory MCP？
 
 目前全球 AI Agent 开发者面临两大记忆痛点：
-1. **官方 Memory MCP 太简陋**：`@modelcontextprotocol/server-memory` 只是一个没有索引的扁平 JSON 知识图谱，不支持项目隔离、无法自动合并冲突，更无法做会话交接；
-2. **云端商业记忆服务泄露隐私**：如 Mem0 或第三方 API，要求将用户开发代码、私密对话上传到云端，不仅按 Token 计费且存在断网与泄密隐患。
+1. **记忆没有分层**：很多智能体把偏好、项目规则和任务笔记混在同一份记忆里，难以在不同会话或模型之间交接；
+2. **记忆可以留在自己电脑上**：有些方案把记忆存放在托管服务里，本项目则把记忆库保存在本地 SQLite 文件中。
 
-**Nexus Memory MCP** 将 Nexus 核心架构中最成熟的 **`IntelligenceStore` + `MemoryRuntime` + `SessionHandoffManager`** 剥离为轻量级独立 MCP 服务器：
+**Nexus Memory MCP** 将 Nexus 核心架构中的 **`IntelligenceStore` + `MemoryRuntime` + `SessionHandoffManager`** 剥离为轻量级独立 MCP 服务器：
 
-* 🔒 **100% 本地隐私安全**：基于本地高性能 SQLite (WAL 模式)，所有记忆存储在本地 `~/.nexus/nexus-memory.db`，零数据上云，毫秒级读写。
-* 🛡️ **物理级敏感机密脱敏**：内置 `redactSensitiveTokens` 引擎，自动过滤 API Key（`sk-...`）、Nexus Token（`lb_...`）、GitHub PAT、数据库连接密码与私钥。
+* 🔒 **本地存储**：记忆保存在本地 SQLite（WAL 模式）`~/.nexus/nexus-memory.db`，项目本身不依赖任何云服务。注意：加载到会话里的记忆会发送给该客户端所用的模型。
+* 🛡️ **敏感信息脱敏**：内置 `redactSensitiveTokens`，写入前遮盖 API Key（`sk-...`）、Nexus Token（`lb_...`）、GitHub PAT、数据库连接密码与私钥。基于规则匹配，尽力而为，不能保证识别所有密钥。
 * 🗂️ **多层级作用域隔离**：支持 `GLOBAL`（跨项目通用）、`PROJECT`（当前工程专属）、`SESSION`（会话级）与 `TASK`（任务级）隔离。
 * 🔄 **独创跨模型会话交接（Session Handoff）**：在 Claude 中打完收工，生成一个 8 字符句柄（如 `nx-a1b2c3d4`）；打开 Cursor 或 ChatGPT，输入一行唤醒词即可瞬间恢复上下文！
 * ⚡ **零-LLM 算法级压缩预算帽（<800 Tokens）**：智能提炼核心决策、活跃文件与待办清单，拒绝上下文腐化，为新模型留出最大的推理窗口。

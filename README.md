@@ -3,7 +3,7 @@
 # Nexus Memory MCP
 
 > 🧠 **Local-First Persistent Memory & Cross-Model Session Handoff MCP Server (part of the [Nexus](https://github.com/ysunyang4/Nexus) ecosystem)**  
-> *Model-Agnostic, High-Performance, Privacy-Guaranteed Scoped Intelligence*
+> *Model-agnostic, locally stored, scoped memory*
 
 [![MCP Compatible](https://img.shields.io/badge/MCP-Compatible-blue.svg)](https://modelcontextprotocol.io)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-green.svg)](LICENSE)
@@ -14,13 +14,13 @@
 ## 🌟 Why Nexus Memory MCP?
 
 Today, AI agents suffer from two primary memory challenges:
-1. **The official Memory MCP is too simplistic**: `@modelcontextprotocol/server-memory` is an unindexed flat JSON knowledge graph with no project isolation, no automatic deduplication, and zero cross-session handoff capability.
-2. **Cloud memory services compromise privacy**: Solutions like Mem0 or third-party APIs require streaming your proprietary source code and sensitive conversations to external clouds, introducing token billing, latency, and data leakage risks.
+1. **Memory without scopes**: many agents keep one flat memory for everything, so preferences, project rules and task notes mix together and are hard to hand from one session or model to the next.
+2. **Memory you can keep on your own machine**: some setups store memory in a hosted service; this one keeps the memory store in a local SQLite file.
 
-**Nexus Memory MCP** extracts the battle-tested **`IntelligenceStore` + `MemoryRuntime` + `SessionHandoffManager`** from the core Nexus architecture into a lightweight, standalone MCP server:
+**Nexus Memory MCP** extracts the **`IntelligenceStore` + `MemoryRuntime` + `SessionHandoffManager`** from the core Nexus architecture into a lightweight, standalone MCP server:
 
-* 🔒 **100% Local Privacy**: Backed by high-concurrency SQLite in WAL mode at `~/.nexus/nexus-memory.db`. Zero cloud dependency, microsecond reads/writes.
-* 🛡️ **Physical Secret Redaction**: Built-in `redactSensitiveTokens` engine automatically sanitizes API keys (`sk-...`), Nexus tokens (`lb_...`), GitHub PATs, database credentials, and private keys before persistence.
+* 🔒 **Local Storage**: Memory is stored in SQLite (WAL mode) at `~/.nexus/nexus-memory.db`, with no cloud service of its own. Memories you load into a session are sent to whichever model that client uses.
+* 🛡️ **Secret Redaction**: Built-in `redactSensitiveTokens` masks API keys (`sk-...`), Nexus tokens (`lb_...`), GitHub PATs, database credentials, and private keys before persistence. Pattern-based redaction is best-effort and does not guarantee that every secret is caught.
 * 🗂️ **Multi-Tier Scope Isolation**: Strict boundaries for `GLOBAL` (cross-project preferences), `PROJECT` (project-specific architecture & rules), `SESSION`, and `TASK`.
 * 🔄 **Cross-Model Session Handoff**: Finish a milestone in Claude Desktop, generate an 8-character handle (`nx-a1b2c3d4`), and paste a single wake prompt into Cursor, ChatGPT, or Gemini to instantly restore full context!
 * ⚡ **Zero-LLM Token Budget Cap (<800 Tokens)**: Compacts key decisions, active files, and pending tasks deterministically without consuming token budgets for summarization.
