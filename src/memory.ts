@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { MemoryStore, type MemoryRecord } from "./store.js";
-import { redactSensitiveTokensWithStats } from "./sanitizer.js";
+import { redactSensitiveTokens, redactSensitiveTokensWithStats } from "./sanitizer.js";
 import { estimateTokens } from "./handoff.js";
 
 export type MemoryScope = "GLOBAL" | "PROJECT" | "SESSION" | "TASK";
@@ -56,22 +56,51 @@ export interface MemoryEntry {
   receipt?: MemoryWriteReceipt;
 }
 
+/** Returns the scope id used for PROJECT/SESSION/TASK memories when the caller gives none. */
+export type DefaultScopeProvider = () => string;
+
 export class MemoryService {
-  constructor(private readonly store: MemoryStore) {}
+  constructor(
+    private readonly store: MemoryStore,
+    private readonly defaultScopeId: DefaultScopeProvider = () => process.cwd()
+  ) {}
+
+  /**
+   * Resolve the scope id for a scope: an explicit scopeId wins; GLOBAL has none;
+   * PROJECT/SESSION/TASK fall back to the default scope (MCP root, else cwd).
+   */
+  resolveScopeId(scope: MemoryScope, scopeId?: string): string | null {
+    if (scopeId) return scopeId;
+    return scope === "GLOBAL" ? null : this.defaultScopeId();
+  }
 
   /**
    * Set or update a scoped memory entry.
    */
   setMemory(params: SetMemoryParams): MemoryEntry {
     const scope: MemoryScope = params.scope || "PROJECT";
-    const scopeId = params.scopeId || (scope === "GLOBAL" ? null : process.cwd());
-    const cleanKey = params.key.trim();
-    const redaction = redactSensitiveTokensWithStats(params.content.trim());
-    const cleanContent = redaction.sanitized;
+    const scopeId = this.resolveScopeId(scope, params.scopeId);
+    const keyRedaction = redactSensitiveTokensWithStats(params.key.trim());
+    const cleanKey = keyRedaction.sanitized;
+    const contentRedaction = redactSensitiveTokensWithStats(params.content.trim());
+    const cleanContent = contentRedaction.sanitized;
     const type: MemoryType = params.type || "FACT";
     const importance = Math.max(1, Math.min(10, params.importance ?? 5));
     const confidence = Math.max(0.1, Math.min(1.0, params.confidence ?? 1.0));
-    const tags = Array.from(new Set(params.tags || [])).map((t) => t.trim().toLowerCase()).filter(Boolean);
+    let tagRedactions = 0;
+    const tags = Array.from(
+      new Set(
+        (params.tags || [])
+          .map((t) => {
+            const r = redactSensitiveTokensWithStats(t.trim());
+            tagRedactions += r.redactedCount;
+            return r.sanitized.toLowerCase();
+          })
+          .filter(Boolean)
+      )
+    );
+    const redactedCount = keyRedaction.redactedCount + contentRedaction.redactedCount + tagRedactions;
+    const redaction = { redacted: redactedCount > 0, redactedCount };
 
     // Look for existing memory with the same key & scope
     const existing = this.getMemoryByKey(cleanKey, scope, scopeId || undefined);
@@ -196,7 +225,8 @@ export class MemoryService {
    * Get a memory by key, scope, and optional scopeId.
    */
   getMemoryByKey(key: string, scope: MemoryScope = "PROJECT", scopeId?: string): MemoryEntry | null {
-    const targetScopeId = scopeId || (scope === "GLOBAL" ? null : process.cwd());
+    key = redactSensitiveTokens(key.trim());
+    const targetScopeId = this.resolveScopeId(scope, scopeId);
     const query = targetScopeId !== null
       ? "SELECT * FROM memories WHERE key = ? AND scope = ? AND scope_id = ? AND status = 'ACTIVE' LIMIT 1"
       : "SELECT * FROM memories WHERE key = ? AND scope = ? AND status = 'ACTIVE' LIMIT 1";
@@ -217,7 +247,8 @@ export class MemoryService {
     reasoning: string[];
   } {
     const limit = Math.max(1, Math.min(50, params.limit || 10));
-    const targetScopeId = params.scopeId || (params.scope === "GLOBAL" ? null : process.cwd());
+    // PROJECT/SESSION/TASK without a scopeId use the same default scope as get/set.
+    const targetScopeId = params.scope ? this.resolveScopeId(params.scope, params.scopeId) : params.scopeId ?? null;
 
     let sql = "SELECT * FROM memories WHERE status = 'ACTIVE'";
     const conditions: string[] = [];
@@ -227,7 +258,7 @@ export class MemoryService {
       conditions.push("scope = ?");
       bindings.push(params.scope);
     }
-    if (params.scopeId !== undefined) {
+    if (targetScopeId !== null) {
       conditions.push("scope_id = ?");
       bindings.push(targetScopeId);
     }
@@ -252,7 +283,7 @@ export class MemoryService {
     // memories that match at least one term are returned, ranked by how much of the query
     // they cover first and by importance second.
     const queryTerms = tokenizeQuery(params.query);
-    const tagFilters = params.tags?.map((t) => t.trim().toLowerCase()) || [];
+    const tagFilters = (params.tags || []).map((t) => t.trim().toLowerCase()).filter(Boolean);
 
     const scored = entries
       .map((entry) => {
@@ -271,18 +302,22 @@ export class MemoryService {
           score += (matched / queryTerms.length) * 100;
         }
 
+        let matchedTagCount = 0;
         if (tagFilters.length > 0) {
-          const matchedTags = tagFilters.filter((t) => entry.tags.includes(t));
-          score += matchedTags.length * 10;
+          matchedTagCount = tagFilters.filter((t) => entry.tags.includes(t)).length;
+          score += matchedTagCount * 10;
         }
 
         // Small recency bonus (last 24 hours gets up to +3)
         const ageHours = (Date.now() - entry.updatedAt) / (1000 * 3600);
         if (ageHours < 24) score += Math.max(0, 3 - ageHours / 8);
 
-        return { entry, score, matched };
+        return { entry, score, matched, matchedTagCount };
       })
-      .filter((s) => queryTerms.length === 0 || s.matched > 0);
+      // A query keeps memories that match at least one term; tags keep memories that carry
+      // at least one of the given tags (any-of). Both apply when both are given.
+      .filter((s) => queryTerms.length === 0 || s.matched > 0)
+      .filter((s) => tagFilters.length === 0 || s.matchedTagCount > 0);
 
     scored.sort((a, b) => b.score - a.score);
     const selected = scored.slice(0, limit).map((s) => s.entry);
@@ -310,9 +345,10 @@ export class MemoryService {
       sql += " AND scope = ?";
       bindings.push(params.scope);
     }
-    if (params?.scopeId) {
+    const targetScopeId = params?.scope ? this.resolveScopeId(params.scope, params.scopeId) : params?.scopeId ?? null;
+    if (targetScopeId !== null) {
       sql += " AND scope_id = ?";
-      bindings.push(params.scopeId);
+      bindings.push(targetScopeId);
     }
 
     sql += " ORDER BY updated_at DESC LIMIT ?";
@@ -331,6 +367,20 @@ export class MemoryService {
   }
 
   /**
+   * Permanently delete every row (active or archived) with this key in one scope.
+   * PROJECT/SESSION/TASK without a scopeId use the default scope, like get/set.
+   */
+  deleteMemoryByKey(key: string, scope: MemoryScope = "PROJECT", scopeId?: string): { deleted: number; ids: string[]; scopeId: string | null } {
+    const cleanKey = redactSensitiveTokens(key.trim());
+    const targetScopeId = this.resolveScopeId(scope, scopeId);
+    const where = targetScopeId !== null ? "key = ? AND scope = ? AND scope_id = ?" : "key = ? AND scope = ?";
+    const args = targetScopeId !== null ? [cleanKey, scope, targetScopeId] : [cleanKey, scope];
+    const rows = this.store.db.prepare(`SELECT id FROM memories WHERE ${where}`).all(...args) as Array<{ id: string }>;
+    const res = this.store.db.prepare(`DELETE FROM memories WHERE ${where}`).run(...args);
+    return { deleted: res.changes, ids: rows.map((r) => r.id), scopeId: targetScopeId };
+  }
+
+  /**
    * Consolidate duplicate or overlapping active memories across a given scope.
    */
   consolidate(scope: MemoryScope = "PROJECT", scopeId?: string): {
@@ -339,7 +389,7 @@ export class MemoryService {
     activeTotal: number;
     details: Array<{ key: string; action: string; reason: string }>;
   } {
-    const targetScopeId = scopeId || (scope === "GLOBAL" ? null : process.cwd());
+    const targetScopeId = this.resolveScopeId(scope, scopeId);
     const entries = this.listMemories({ scope, scopeId: targetScopeId || undefined, limit: 1000 });
 
     const groups = new Map<string, MemoryEntry[]>();
@@ -411,7 +461,7 @@ export class MemoryService {
     tokenEstimate: number;
     digest: string;
   } {
-    const scopeId = params?.scopeId || process.cwd();
+    const scopeId = params?.scopeId || this.defaultScopeId();
     const minImportance = Math.max(1, Math.min(10, params?.minImportance ?? 7));
     const maxTokens = Math.max(100, params?.maxTokens ?? 700);
 

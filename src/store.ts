@@ -113,6 +113,31 @@ export class MemoryStore {
       CREATE INDEX IF NOT EXISTS idx_handoffs_status ON session_handoffs(status);
       CREATE INDEX IF NOT EXISTS idx_handoffs_expires ON session_handoffs(expires_at);
     `);
+
+    // 3. Small key/value table for server state (e.g. the last handoff handle)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS app_state (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  getState(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM app_state WHERE key = ?").get(key) as { value: string } | undefined;
+    return row ? row.value : null;
+  }
+
+  setState(key: string, value: string): void {
+    this.db
+      .prepare("INSERT INTO app_state (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .run(key, value, Date.now());
+  }
+
+  /** Delete state rows whose value equals `value` (used to forget a released handle). */
+  clearStateValue(prefix: string, value: string): void {
+    this.db.prepare("DELETE FROM app_state WHERE (key = ? OR key LIKE ?) AND value = ?").run(prefix, `${prefix}:%`, value);
   }
 
   close(): void {

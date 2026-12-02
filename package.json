@@ -1,8 +1,13 @@
 {
-  "name": "nexus-memory-mcp",
-  "version": "1.0.2",
-  "description": "Official Nexus Local Memory & Cross-Session Handoff MCP Server",
+  "name": "@ysunyang4/nexus-memory-mcp",
+  "version": "1.0.3",
+  "description": "Local scoped memory and cross-session handoff MCP server for Nexus (SQLite)",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ysunyang4/Nexus-Memory-MCP.git"
+  },
+  "homepage": "https://github.com/ysunyang4/Nexus-Memory-MCP#readme",
   "type": "module",
   "bin": {
     "nexus-memory-mcp": "./dist/index.js"
@@ -20,17 +25,17 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "better-sqlite3": "^13.0.3",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.13.4",
-    "tsup": "^8.3.6",
+    "tsup": "^9.0.0",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
-    "vitest": "^3.0.6"
+    "vitest": "^5.1.2"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

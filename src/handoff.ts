@@ -113,8 +113,17 @@ export function compactHandoff(input: HandoffParts, budget = HANDOFF_TOKEN_BUDGE
   return p;
 }
 
+const LAST_HANDLE_KEY = "last_handoff_handle";
+
 export class HandoffService {
-  constructor(private readonly store: MemoryStore) {}
+  /**
+   * @param projectDir returns the project directory used for the best-effort
+   *   `.nexus/session_handle.txt` file and for the per-project "last handle" (MCP root, else cwd).
+   */
+  constructor(
+    private readonly store: MemoryStore,
+    private readonly projectDir: () => string = () => process.cwd()
+  ) {}
 
   /**
    * Package current conversation state into a compact handoff package with an 8-char handle.
@@ -168,19 +177,25 @@ export class HandoffService {
         expiresAt
       );
 
-    const wakePrompt = `Nexus会话交接句柄: ${handle}（${compact.title}）。请调用 nexus_session_resume 加载上下文并接续工作。`;
+    const wakePrompt = `Nexus handoff handle: ${handle} (${compact.title}). Call nexus_session_resume to load the context and continue.`;
 
-    // Attempt to persist handle to local project .nexus/session_handle.txt
+    // Remember the last handle in SQLite (always works), both per project and globally.
+    const projectDir = this.projectDir();
+    this.store.setState(LAST_HANDLE_KEY, handle);
+    this.store.setState(`${LAST_HANDLE_KEY}:${projectDir}`, handle);
+
+    // Best effort: also write it to <project>/.nexus/session_handle.txt
     let diskHandlePath: string | undefined;
     try {
-      const nexusDir = path.join(process.cwd(), ".nexus");
+      const nexusDir = path.join(projectDir, ".nexus");
       if (!fs.existsSync(nexusDir)) {
         fs.mkdirSync(nexusDir, { recursive: true });
       }
-      diskHandlePath = path.join(nexusDir, "session_handle.txt");
-      fs.writeFileSync(diskHandlePath, handle, "utf-8");
+      const filePath = path.join(nexusDir, "session_handle.txt");
+      fs.writeFileSync(filePath, handle, "utf-8");
+      diskHandlePath = filePath;
     } catch {
-      // Ignored if current directory is not writable
+      // Ignored if the project directory is not writable; the handle is still in SQLite.
     }
 
     return {
@@ -201,7 +216,8 @@ export class HandoffService {
 
   /**
    * Resume/Load a session handoff by handle.
-   * If handle is omitted, attempts to read from .nexus/session_handle.txt.
+   * If handle is omitted, uses (in order) the last handle saved in SQLite for this project,
+   * <project>/.nexus/session_handle.txt, then the last handle created on this machine.
    */
   resumeHandoff(handle?: string, releaseAfterRead = true): {
     success: boolean;
@@ -217,18 +233,25 @@ export class HandoffService {
     message: string;
   } {
     let targetHandle = handle?.trim();
+    const projectDir = this.projectDir();
 
     if (!targetHandle) {
+      targetHandle = this.store.getState(`${LAST_HANDLE_KEY}:${projectDir}`) || undefined;
+    }
+    if (!targetHandle) {
       try {
-        const localHandleFile = path.join(process.cwd(), ".nexus", "session_handle.txt");
+        const localHandleFile = path.join(projectDir, ".nexus", "session_handle.txt");
         if (fs.existsSync(localHandleFile)) {
-          targetHandle = fs.readFileSync(localHandleFile, "utf-8").trim();
+          targetHandle = fs.readFileSync(localHandleFile, "utf-8").trim() || undefined;
         }
       } catch {}
     }
+    if (!targetHandle) {
+      targetHandle = this.store.getState(LAST_HANDLE_KEY) || undefined;
+    }
 
     if (!targetHandle) {
-      throw new Error("Missing handoff handle and no active .nexus/session_handle.txt found in current directory.");
+      throw new Error("Missing handoff handle, and no unreleased handoff is recorded. Pass the handle from the wake prompt.");
     }
 
     const row = this.store.db
@@ -268,12 +291,13 @@ export class HandoffService {
       rawContext: row.raw_context,
     });
 
-    // Handle file archiving
+    // Handle release: forget it as "last handle" and archive the file copy
     if (releaseAfterRead) {
+      this.store.clearStateValue(LAST_HANDLE_KEY, targetHandle);
       try {
-        const handleFilePath = path.join(process.cwd(), ".nexus", "session_handle.txt");
-        if (fs.existsSync(handleFilePath)) {
-          const archiveDir = path.join(process.cwd(), ".nexus", "history");
+        const handleFilePath = path.join(projectDir, ".nexus", "session_handle.txt");
+        if (fs.existsSync(handleFilePath) && fs.readFileSync(handleFilePath, "utf-8").trim() === targetHandle) {
+          const archiveDir = path.join(projectDir, ".nexus", "history");
           if (!fs.existsSync(archiveDir)) {
             fs.mkdirSync(archiveDir, { recursive: true });
           }

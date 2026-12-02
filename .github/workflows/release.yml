@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v1.0.2 (or run manually with an existing tag) to build the
+# Push a tag like v1.0.3 (or run manually with an existing tag) to build the
 # package and attach nexus-memory-mcp-<version>.zip and the npm tarball to the
 # GitHub Release for that tag.
 
@@ -44,8 +44,11 @@ jobs:
       - name: Package
         run: |
           set -euo pipefail
-          npm pack
+          # The npm package is scoped (@ysunyang4/nexus-memory-mcp), so npm pack names the
+          # tarball ysunyang4-nexus-memory-mcp-<v>.tgz; rename it to keep asset names stable.
+          PACKED=$(npm pack --silent | tail -n 1)
           TGZ="nexus-memory-mcp-$V.tgz"
+          [ "$PACKED" = "$TGZ" ] || mv "$PACKED" "$TGZ"
           mkdir -p "nexus-memory-mcp-$V"
           tar -xzf "$TGZ" -C "nexus-memory-mcp-$V" --strip-components=1
           cp pnpm-lock.yaml LICENSE "nexus-memory-mcp-$V/" 2>/dev/null || true
